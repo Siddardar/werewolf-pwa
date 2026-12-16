@@ -3,7 +3,7 @@
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 
-import Card from "@/components/card";
+import RoleTile from "@/components/role-tile";
 import Input from "@/components/input";
 import MainButton from "@/components/main-button";
 import characterMap from "../../public/characters/character_map.json";
@@ -31,15 +31,11 @@ export default function Page() {
         });
     };
 
+    const hasName = hostName.trim() !== "";
+    const hasExtraRole = selectedCharacters.length > 1;
+
     const handleCreateGame = () => {
-        if (!hostName.trim()) {
-            alert("Please enter your name");
-            return;
-        }
-        if (selectedCharacters.length === 1) {
-            alert("Please select at least one additional character");
-            return;
-        }
+        if (!hasName || !hasExtraRole) return;
         
         // Navigate to settings page with URL parameters
         const params = new URLSearchParams({
@@ -51,8 +47,8 @@ export default function Page() {
     };
 
     return (
-        <div className="bg-grey-50 min-h-screen px-4 py-12">
-            <div className="w-full max-w-5xl mx-auto space-y-16">
+        <div className="bg-gray-50 min-h-dvh px-4 pt-12 flex flex-col">
+            <div className="w-full max-w-2xl mx-auto space-y-12 flex-1 pb-8">
                 {/* Header */}
                 <div className="text-center space-y-3 relative">
                     {/* Back Button */}
@@ -83,40 +79,44 @@ export default function Page() {
                 </div>
 
                 {/* Character Selection */}
-                <div className="space-y-8">
-                    <div className="text-center">
-                        <h2 className="text-2xl font-bold text-black tracking-wide uppercase mb-2">
-                            Select Characters
+                <div className="space-y-6">
+                    <div className="text-center space-y-1">
+                        <h2 className="text-sm font-bold tracking-widest uppercase text-gray-500">
+                            Characters ({selectedCharacters.length})
                         </h2>
-                        <p className="text-gray-500 text-sm">
-                            Choose the roles for your game ({selectedCharacters.length} selected)
+                        <p className="text-gray-400 text-xs">
+                            Tap to add or remove. Players without a role become villagers.
                         </p>
                     </div>
                     
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 justify-items-center max-w-4xl mx-auto">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         {Object.entries(characterMap).map(([key, character]) => (
-                            <Card
+                            <RoleTile
                                 key={key}
                                 image={character.image}
                                 title={character.name}
                                 description={character.description}
-                                selectable={true}
+                                badge={key === "werewolf" ? "Required" : undefined}
                                 selected={selectedCharacters.includes(key)}
-                                onSelect={() => handleCardSelect(key)}
+                                onClick={() => handleCardSelect(key)}
                             />
                         ))}
                     </div>
                 </div>
+            </div>
 
-                {/* Create Game Button */}
-                <div className="flex justify-center">
-                    <MainButton
-                        variant="black"
-                        onClick={handleCreateGame}
-                    >
-                        Game Settings
-                    </MainButton>
-                </div>
+            {/* Next Button, pinned to the bottom of the screen */}
+            <div className="sticky bottom-0 -mx-4 px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-gray-50 flex flex-col items-center gap-2">
+                <MainButton
+                    variant="black"
+                    onClick={handleCreateGame}
+                    disabled={!hasName || !hasExtraRole}
+                >
+                    Game Settings
+                </MainButton>
+                <p className="text-gray-400 text-xs h-4">
+                    {!hasName ? 'Enter your name to continue' : !hasExtraRole ? 'Add at least one more character' : ''}
+                </p>
             </div>
         </div>
     );

@@ -2,160 +2,65 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { useSocket } from "@/contexts/SocketContext";
 
-import { Player, GameSettings } from "@/types/game";
+import { GameState } from "@/types/game";
+import { api, clearSession, getSession } from "@/lib/api";
+import { useRoom } from "@/hooks/useRoom";
 
 import MainButton from "@/components/main-button";
-
-type RoomInfo = {
-    currentPlayer: Player, 
-    players: Player[],
-    settings: GameSettings,
-}
 
 export default function Page() {
     const router = useRouter();
     const params = useParams();
-    const { socket } = useSocket()
 
     const [showSettingsModal, setShowSettingsModal] = useState(false);
     
     // Get room code from URL params
     const roomCode = params.roomCode as string;
     
-    const [currentPlayer, setCurrentPlayer] = useState<Player>();
-    const [players, setPlayers] = useState<Player[]>([])
+    const { room, error, applyRoom } = useRoom(roomCode);
+    const currentPlayer = room?.you;
+    const players = room?.players ?? [];
+    const gameSettings = room?.settings;
 
-    // Mock game settings - this would come from your game state/API
-    const [gameSettings, setGameSettings] = useState<GameSettings>({} as GameSettings);
-
+    // Leave if the room no longer exists or this device isn't in it
     useEffect(() => {
-        if (!socket || !roomCode) return;
-
-        // Event handlers
-        const handleRoomInfo = (data: RoomInfo) => {
-            console.log('Room info received:', data);
-            setPlayers(data.players);
-            setGameSettings(data.settings);
-            setCurrentPlayer(data.currentPlayer);
-
-            // Store only the userName string, not the entire object
-            if (data.currentPlayer) {
-                localStorage.setItem('gameSession', JSON.stringify({
-                    userName: data.currentPlayer.name,
-                    roomCode: roomCode
-                }));
-            }
-        };
-
-        const handleRoomInfoFailed = (error: { message: string }) => {
+        if (error?.status === 401 || error?.status === 404) {
             console.error('Failed to get room info:', error.message);
-            router.push('/'); // Redirect if room doesn't exist
-        };
-
-        const handleReconnectionSuccess = (data: any) => {
-            console.log('Reconnection successful:', data);
-            setPlayers(data.players);
-            setGameSettings(data.settings);
-            setCurrentPlayer(data.player);
-            // Update localStorage with fresh data
-            localStorage.setItem('gameSession', JSON.stringify({
-                userName: data.player.name,
-                roomCode: data.roomCode
-            }));
-        };
-
-        const handleReconnectionFailed = (error: { message: string }) => {
-            console.error('Reconnection failed:', error.message);
-            console.log('Fallback: trying to get fresh room info...');
-            // Clear invalid session data
-            localStorage.removeItem('gameSession');
-            // Try to get fresh room info as fallback
-            socket.emit('get-room-info', { roomCode });
-        };
-
-        const handleRoomUpdated = (data: { players: Player[], hostId: string, gameState: any, currentPhase: any }) => {
-            console.log('Room updated:', data);
-            setPlayers(data.players);
-            
-            // Update current player info when room is updated
-            const savedData = localStorage.getItem('gameSession');
-            if (savedData) {
-                const { userName } = JSON.parse(savedData);
-                const updatedCurrentPlayer = data.players.find(p => p.id === userName);
-                if (updatedCurrentPlayer) {
-                    // Add isHost property based on hostId
-                    const playerWithHostInfo = {
-                        ...updatedCurrentPlayer,
-                        isHost: data.hostId === userName
-                    };
-                    setCurrentPlayer(playerWithHostInfo);
-                }
-            }
-        };
-
-        const handleStartGameSuccess = () => {
-          router.push(`/game-room/${roomCode}/game`);
-        };
-
-        const handleStartGameFailed = (error: { message: string }) => {
-            console.error('Failed to start game:', error.message);
-        };
-
-        // Register all event listeners
-        socket.on('get-room-info-success', handleRoomInfo);
-        socket.on('get-room-info-failed', handleRoomInfoFailed);
-        
-        socket.on('reconnection-success', handleReconnectionSuccess);
-        socket.on('reconnection-failed', handleReconnectionFailed);
-        
-        socket.on('room-updated', handleRoomUpdated);
-
-        socket.on('start-game-success', handleStartGameSuccess);
-        socket.on('start-game-failed', handleStartGameFailed);
-
-        // Initial connection logic - try reconnection first if we have saved data
-        const savedData = localStorage.getItem('gameSession');
-        if (savedData) {
-            const { userName, roomCode: savedRoomCode } = JSON.parse(savedData);
-            
-            if (savedRoomCode === roomCode) {
-                // We have saved data for this room - try to reconnect first
-                console.log('Attempting to reconnect with saved user context...');
-                socket.emit('reconnect-to-room', { userName, roomCode });
-            } else {
-                // Different room, clear old data and get fresh info
-                localStorage.removeItem('gameSession');
-                socket.emit('get-room-info', { roomCode });
-            }
-        } else {
-            // No saved data, get fresh room info
-            socket.emit('get-room-info', { roomCode });
+            clearSession();
+            router.push('/');
         }
+    }, [error, router]);
 
-        return () => {
-            socket.off('get-room-info-success', handleRoomInfo);
-            socket.off('get-room-info-failed', handleRoomInfoFailed);
-            
-            socket.off('reconnection-success', handleReconnectionSuccess);
-            socket.off('reconnection-failed', handleReconnectionFailed);
-            
-            socket.off('room-updated', handleRoomUpdated);
-
-            socket.off('start-game-success', handleStartGameSuccess);
-            socket.off('start-game-failed', handleStartGameFailed);
-        };
-    }, [socket, router, roomCode]);
+    // Everyone moves to the game screen once the host starts
+    const gameState = room?.gameState;
+    useEffect(() => {
+        if (gameState && gameState !== GameState.WAITING) {
+            router.push(`/game-room/${roomCode}/game`);
+        }
+    }, [gameState, roomCode, router]);
 
     const handleShowSettings = () => {
         setShowSettingsModal(true);
     };
 
-    const handleStartGame = () => {
-        // TODO: Implement start game logic
-        console.log("Starting game...");
-        socket.emit('start-game', { roomCode });
+    const handleStartGame = async () => {
+        const session = getSession(roomCode);
+        if (!session) return;
+        try {
+            applyRoom(await api.startGame(session));
+        } catch (e) {
+            alert((e as Error).message);
+        }
+    };
+
+    const handleLeave = async () => {
+        const session = getSession(roomCode);
+        if (session) {
+            await api.leaveRoom(session).catch(() => {});
+        }
+        clearSession();
+        router.push('/');
     };
 
     const handleCopyCode = () => {
@@ -184,13 +89,13 @@ export default function Page() {
     };
 
     return (
-        <div className="bg-grey-50 min-h-screen px-4 py-12 flex flex-col">
+        <div className="bg-gray-50 min-h-screen px-4 py-12 flex flex-col">
             <div className="w-full max-w-md mx-auto space-y-8 flex-1">
                 {/* Header with Settings */}
                 <div className="text-center space-y-3 relative">
                     {/* Back Button */}
                     <button 
-                        onClick={() => router.push('/')}
+                        onClick={handleLeave}
                         className="cursor-pointer absolute left-0 top-2 text-gray-600 hover:text-black transition-colors duration-200"
                     >
                         <svg className="w-6 h-6" fill="none" stroke="currentColor" viewBox="0 0 24 24">
@@ -269,12 +174,12 @@ export default function Page() {
                 <div className="space-y-6">
                     <div className="text-center">
                         <h2 className="text-xl font-bold text-black tracking-wide uppercase mb-2">
-                            Players ({players.filter(p => p.connected).length})
+                            Players ({players.length})
                         </h2>
                     </div>
                     
                     <div className="space-y-3">
-                        {players.filter(player => player.connected).map((player) => (
+                        {players.map((player) => (
                             <div
                                 key={player.id}
                                 className="flex items-center justify-between p-4 bg-white rounded-lg border border-gray-200 shadow-sm"
@@ -335,8 +240,8 @@ export default function Page() {
             )}
             
             {/* Settings Modal */}
-            {showSettingsModal && (
-                <div className="fixed inset-0 backdrop-blur-sm bg-white bg-opacity-30 flex items-center justify-center p-4 z-50 transition-all duration-300 ease-in-out">
+            {showSettingsModal && gameSettings && (
+                <div className="fixed inset-0 backdrop-blur-sm bg-white/30 flex items-center justify-center p-4 z-50 transition-all duration-300 ease-in-out">
                     <div className="bg-white rounded-lg w-full max-w-md p-6 space-y-6 shadow-2xl transform transition-all duration-300 ease-in-out scale-100 opacity-100">
                         {/* Modal Header */}
                         <div className="flex items-center justify-between">
@@ -379,7 +284,7 @@ export default function Page() {
                                         Day Time
                                     </span>
                                     <span className="px-3 py-1 bg-black text-white text-sm font-bold rounded">
-                                        {gameSettings.dayTime} min
+                                        {gameSettings.dayTime / 60} min
                                     </span>
                                 </div>
                                 <div className="flex items-center justify-between p-3 bg-gray-50 rounded-lg">
@@ -387,7 +292,7 @@ export default function Page() {
                                         Night Time
                                     </span>
                                     <span className="px-3 py-1 bg-black text-white text-sm font-bold rounded">
-                                        {gameSettings.nightTime} min
+                                        {gameSettings.nightTime / 60} min
                                     </span>
                                 </div>
                             </div>

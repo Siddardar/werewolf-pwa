@@ -1,29 +1,3 @@
-export interface Player {
-  id: string; // userName
-  name: string;
-  role: Role;
-  isAlive: boolean;
-  connected: boolean;
-  isHost: boolean;
-}
-
-export interface GameRoom {
-  roomCode: string;
-  players: Map<string, Player>; // username -> Player object
-  gameState: GameState;
-  currentPhase: GamePhase;
-  hostId: string;
-  settings: GameSettings;
-  dayCount: number; // tracking for no. of days
-  votes: Map<string, string>; // playerId -> targetPlayerId
-}
-
-export interface GameSettings {
-  roles: RoleCount[];
-  dayTime: number; // in seconds
-  nightTime: number; // in seconds
-}
-
 export enum Role {
   VILLAGER = 'villager',
   WEREWOLF = 'werewolf',
@@ -35,13 +9,8 @@ export enum Role {
   WAITING = 'waiting' // Used for players who are not assigned a role yet
 }
 
-type RoleCount = {
-    [key in Role]: number;
-};
-
 export enum GameState {
   WAITING = 'waiting',
-  STARTING = 'starting',
   IN_PROGRESS = 'in_progress',
   FINISHED = 'finished'
 }
@@ -51,4 +20,49 @@ export enum GamePhase {
   NIGHT = 'night',
   DAY = 'day',
   GAME_OVER = 'game_over'
+}
+
+export interface GameSettings {
+  roles: Partial<Record<Role, number>>;
+  dayTime: number; // in seconds
+  nightTime: number; // in seconds
+}
+
+export interface Player {
+  id: string; // userName
+  name: string;
+  isAlive: boolean;
+  isHost: boolean;
+  role?: Role; // only sent for yourself, fellow werewolves, or after the game ends
+}
+
+// A fellow werewolf's choice, shown to the rest of the pack at night
+export interface PackMember {
+  id: string;
+  name: string;
+  targetId: string | null;
+  confirmed: boolean;
+}
+
+export interface CurrentPlayer extends Player {
+  role: Role;
+  hasActed: boolean; // whether you voted or acted this phase
+  actionTarget: string | null; // who you voted for or targeted; null if you skipped
+  pick: string | null; // werewolves: your current pick, before confirming
+  pack: PackMember[] | null; // werewolves at night: the rest of the pack
+  seerResult: { targetId: string, isWerewolf: boolean } | null;
+}
+
+// The room as the server shows it to one player
+export interface RoomView {
+  roomCode: string;
+  gameState: GameState;
+  currentPhase: GamePhase;
+  dayCount: number;
+  phaseEndsAt: number | null; // epoch ms, server clock
+  serverTime: number; // epoch ms, server clock
+  settings: GameSettings;
+  winner: 'villagers' | 'werewolves' | null;
+  players: Player[];
+  you: CurrentPlayer;
 }

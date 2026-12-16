@@ -1,18 +1,25 @@
 'use client';
 
-import { useState, useEffect } from "react";
+import { useState, useEffect, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { useSocket } from "@/contexts/SocketContext";
+import { api, saveSession } from "@/lib/api";
 
-import Card from "@/components/card";
+import RoleTile from "@/components/role-tile";
 import Input from "@/components/input";
 import MainButton from "@/components/main-button";
 import characterMap from "../../../public/characters/character_map.json";
 
+// useSearchParams needs a Suspense boundary for the page to prerender
 export default function Page() {
-    const router = useRouter();
-    const { socket } = useSocket();
+    return (
+        <Suspense>
+            <Settings />
+        </Suspense>
+    );
+}
 
+function Settings() {
+    const router = useRouter();
     const searchParams = useSearchParams();
     
     // Get data from URL params
@@ -24,6 +31,7 @@ export default function Page() {
     const [characterQuantities, setCharacterQuantities] = useState<Record<string, number>>({});
     const [dayTimeMinutes, setDayTimeMinutes] = useState("5");
     const [nightTimeMinutes, setNightTimeMinutes] = useState("2");
+    const [creating, setCreating] = useState(false);
     
     // Initialize quantities to 1 for all selected characters
     useEffect(() => {
@@ -43,51 +51,42 @@ export default function Page() {
         }
     };
     
-    const handleCreateGame = () => {
-        if (dayTimeMinutes.trim() === "") {
+    const totalRoles = selectedCharacters.reduce((sum, key) => sum + (characterQuantities[key] ?? 1), 0);
+
+    const handleCreateGame = async () => {
+        const dayTime = Number(dayTimeMinutes);
+        const nightTime = Number(nightTimeMinutes);
+
+        if (dayTimeMinutes.trim() === "" || !(dayTime > 0)) {
             alert("Please enter day time in minutes");
             return;
         }
 
-        if (nightTimeMinutes.trim() === "") {
+        if (nightTimeMinutes.trim() === "" || !(nightTime > 0)) {
             alert("Please enter night time in minutes");
             return;
         }
         
         const gameSettings = {
             roles: characterQuantities,
-            dayTime: parseInt(dayTimeMinutes) * 60, // Backend expects seconds
-            nightTime: parseInt(nightTimeMinutes) * 60 // Backend expects seconds
+            dayTime: Math.round(dayTime * 60), // Backend expects seconds
+            nightTime: Math.round(nightTime * 60) // Backend expects seconds
         };
 
-        console.log("Final game settings:", gameSettings);
-        
-        socket.emit('create-room', {
-            userName: hostName,
-            gameSettings
-        })
+        setCreating(true);
+        try {
+            const { token, room } = await api.createRoom(hostName, gameSettings);
+            saveSession({ roomCode: room.roomCode, token });
+            router.push(`/game-room/${room.roomCode}`);
+        } catch (error) {
+            alert((error as Error).message);
+            setCreating(false);
+        }
     };
-
-    useEffect(() => {
-        socket.on('room-created', (data) => {
-            
-            console.log("Room created:", data);
-
-            const roomCode = data.roomCode
-
-            router.push(`/game-room/${roomCode}`);
-
-        });
-
-        return () => {
-            socket.off('room-created');
-        };
-        
-    }, [socket]);
     
     return (
-        <div className="bg-white min-h-screen px-4 py-12">
-            <div className="w-full max-w-5xl mx-auto space-y-16">
+        <div className="bg-gray-50 min-h-dvh px-4 pt-12 flex flex-col">
+            <div className="w-full max-w-2xl mx-auto space-y-12 flex-1 pb-8">
                 {/* Header */}
                 <div className="text-center space-y-3 relative">
                     {/* Back Button */}
@@ -108,67 +107,64 @@ export default function Page() {
                 </div>
 
                 {/* Host Info */}
-                <div className="text-center">
-                    <p className="text-lg text-black font-medium">Host: <span className="font-bold">{hostName}</span></p>
-                </div>
+                <p className="text-center text-sm tracking-widest uppercase text-gray-500">
+                    Host <span className="font-bold text-black">{hostName}</span>
+                </p>
 
                 {/* Character Quantities */}
-                <div className="space-y-8">
-                    <div className="text-center">
-                        <h2 className="text-2xl font-bold text-black tracking-wide uppercase mb-2">
-                            Character Quantities
+                <div className="space-y-6">
+                    <div className="text-center space-y-1">
+                        <h2 className="text-sm font-bold tracking-widest uppercase text-gray-500">
+                            Character Quantities ({totalRoles})
                         </h2>
-                        <p className="text-gray-500 text-sm">
-                            Set how many of each character type
+                        <p className="text-gray-400 text-xs">
+                            Players without a role become villagers.
                         </p>
                     </div>
                     
-                    <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-8 justify-items-center max-w-4xl mx-auto">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                         {selectedCharacters.map((key) => {
                             const character = characterMap[key as keyof typeof characterMap];
                             if (!character) return null;
+                            const quantity = characterQuantities[key] ?? 1;
                             
                             return (
-                                <div key={key} className="space-y-4">
-                                    <Card
-                                        image={character.image}
-                                        title={character.name}
-                                        description={character.description}
-                                        selectable={false}
-                                        selected={false}
-                                    />
-                                    <div className="flex items-center justify-center space-x-4">
-                                        <button
-                                            onClick={() => handleQuantityChange(key, characterQuantities[key] - 1)}
-                                            className="w-8 h-8 flex items-center justify-center bg-gray-200 hover:bg-gray-300 rounded text-black font-bold transition-colors"
+                                <RoleTile
+                                    key={key}
+                                    image={character.image}
+                                    title={character.name}
+                                    description={character.description}
+                                >
+                                    <div className="mt-4 flex items-center justify-center gap-4">
+                                        <StepperButton
+                                            label={`Fewer ${character.name}`}
+                                            disabled={quantity <= 1}
+                                            onClick={() => handleQuantityChange(key, quantity - 1)}
                                         >
-                                            -
-                                        </button>
-                                        <span className="text-xl font-bold text-black min-w-[2rem] text-center">
-                                            {characterQuantities[key]}
+                                            −
+                                        </StepperButton>
+                                        <span className="text-xl font-bold text-black min-w-[1.5rem] text-center tabular-nums">
+                                            {quantity}
                                         </span>
-                                        <button
-                                            onClick={() => handleQuantityChange(key, characterQuantities[key] + 1)}
-                                            className="w-8 h-8 flex items-center justify-center bg-gray-200 hover:bg-gray-300 rounded text-black font-bold transition-colors"
+                                        <StepperButton
+                                            label={`More ${character.name}`}
+                                            onClick={() => handleQuantityChange(key, quantity + 1)}
                                         >
                                             +
-                                        </button>
+                                        </StepperButton>
                                     </div>
-                                </div>
+                                </RoleTile>
                             );
                         })}
                     </div>
                 </div>
 
                 {/* Time Settings */}
-                <div className="space-y-8">
+                <div className="space-y-6">
                     <div className="text-center">
-                        <h2 className="text-2xl font-bold text-black tracking-wide uppercase mb-2">
+                        <h2 className="text-sm font-bold tracking-widest uppercase text-gray-500">
                             Time Settings
                         </h2>
-                        <p className="text-gray-500 text-sm">
-                            Set the duration for each phase
-                        </p>
                     </div>
                     
                     <div className="grid grid-cols-1 md:grid-cols-2 gap-8 max-w-2xl mx-auto">
@@ -191,17 +187,37 @@ export default function Page() {
                     </div>
                 </div>
 
-                {/* Create Game Button */}
-                <div className="flex justify-center space-y-4">
-                    <MainButton
-                        variant="black"
-                        onClick={handleCreateGame}
-                    >
-                        Create Game
-                    </MainButton>
-                    
-                </div>
+            </div>
+
+            {/* Create Game Button, pinned to the bottom of the screen */}
+            <div className="sticky bottom-0 -mx-4 px-4 pt-4 pb-[max(1.5rem,env(safe-area-inset-bottom))] bg-gray-50 flex justify-center">
+                <MainButton
+                    variant="black"
+                    onClick={handleCreateGame}
+                    disabled={creating}
+                >
+                    Create Game
+                </MainButton>
             </div>
         </div>
+    );
+}
+
+function StepperButton({ label, disabled = false, onClick, children }: {
+    label: string,
+    disabled?: boolean,
+    onClick: () => void,
+    children: React.ReactNode
+}) {
+    return (
+        <button
+            type="button"
+            aria-label={label}
+            disabled={disabled}
+            onClick={onClick}
+            className="w-9 h-9 flex items-center justify-center rounded-full border border-gray-300 text-black text-lg leading-none transition-colors hover:border-black disabled:opacity-30 disabled:hover:border-gray-300 cursor-pointer disabled:cursor-not-allowed"
+        >
+            {children}
+        </button>
     );
 }

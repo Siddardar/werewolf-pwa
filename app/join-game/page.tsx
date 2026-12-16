@@ -1,20 +1,18 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { useRouter } from "next/navigation";
 import Input from "@/components/input";
 import MainButton from "@/components/main-button";
-
-import { useSocket } from "@/contexts/SocketContext";
+import { api, saveSession } from "@/lib/api";
 
 export default function Page() {
     const router = useRouter();
     const [userName, setUserName] = useState("");
     const [roomCode, setroomCode] = useState("");
+    const [joining, setJoining] = useState(false);
 
-    const { socket } = useSocket();
-
-    const handleJoinGame = () => {
+    const handleJoinGame = async () => {
         if (!userName.trim()) {
             alert("Please enter your name");
             return;
@@ -28,31 +26,16 @@ export default function Page() {
             return;
         }
 
-        // TODO: Add logic to join the game with the provided code
-        socket.emit('join-room', { userName, roomCode: roomCode });
+        setJoining(true);
+        try {
+            const { token, room } = await api.joinRoom(roomCode, userName.trim());
+            saveSession({ roomCode: room.roomCode, token });
+            router.push(`/game-room/${room.roomCode}`);
+        } catch (error) {
+            alert((error as Error).message);
+            setJoining(false);
+        }
     };
-
-    useEffect(() => {
-        socket.on('room-joined', (data) => {
-            // Handle successful room join
-            console.log("Joined room successfully:", data);
-
-            router.push(`/game-room/${data.roomCode}`);
-
-        });
-
-        socket.on('join-room-failed', (error) => {
-            // Handle failed room join
-            console.error("Failed to join room:", error);
-        });
-
-
-
-        return () => {
-            socket.off('room-joined');
-            socket.off('join-room-failed');
-        };
-    }, [socket]);
 
     const handleroomCodeChange = (index: number, value: string) => {
         // Capitalize the input value
@@ -97,7 +80,7 @@ export default function Page() {
     };
 
     return (
-        <div className="bg-grey-50 min-h-screen px-4 py-12 flex flex-col">
+        <div className="bg-gray-50 min-h-screen px-4 py-12 flex flex-col">
             <div className="w-full max-w-md mx-auto space-y-16 flex-1">
                 {/* Header */}
                 <div className="text-center space-y-3 relative">
@@ -163,7 +146,7 @@ export default function Page() {
                     <MainButton
                         variant="white"
                         onClick={handleJoinGame}
-                        disabled={!userName.trim() || roomCode.length !== 6}
+                        disabled={joining || !userName.trim() || roomCode.length !== 6}
                     >
                         Join Game
                     </MainButton>
